@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SmartStock AI — Контроль сроков годности</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+    .tab-active { border-bottom: 2px solid #2563eb; color: #2563eb; font-weight: 600; }
+  </style>
+</head>
+<body class="text-slate-800 pb-20">
+
+  <!-- Top Navigation -->
+  <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-lg bg-sky-500 flex items-center justify-center font-bold text-slate-950">AI</div>
+        <div>
+          <h1 class="font-bold text-base leading-tight text-sky-400">SmartStock AI</h1>
+          <p class="text-[11px] text-slate-400" data-i18n="subtitle">Контроль сроков годности</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <!-- Role Switcher -->
+        <div class="bg-slate-800 p-0.5 rounded-lg flex text-xs">
+          <button id="role-seller" onclick="setRole('seller')" class="px-2.5 py-1 rounded-md bg-blue-600 text-white font-medium transition" data-i18n="role_seller">Продавец</button>
+          <button id="role-owner" onclick="setRole('owner')" class="px-2.5 py-1 rounded-md text-slate-300 hover:text-white transition" data-i18n="role_owner">Владелец</button>
+        </div>
+
+        <!-- Language Switcher -->
+        <div class="bg-slate-800 p-0.5 rounded-lg flex text-xs">
+          <button id="lang-kz" onclick="setLang('kz')" class="px-2 py-1 rounded-md text-slate-300 hover:text-white transition">ҚАЗ</button>
+          <button id="lang-ru" onclick="setLang('ru')" class="px-2 py-1 rounded-md bg-slate-700 text-white font-medium transition">РУС</button>
+        </div>
+
+        <!-- Settings Modal Button -->
+        <button onclick="toggleModal('settings-modal')" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300" title="API / Supabase / Telegram">
+          ⚙️
+        </button>
+      </div>
+    </div>
+
+    <!-- Sub Navigation Tabs -->
+    <nav class="bg-white text-slate-600 border-b border-slate-200">
+      <div class="max-w-5xl mx-auto px-4 flex gap-6 overflow-x-auto text-sm">
+        <button onclick="switchTab('inventory')" id="tab-inventory" class="py-3 whitespace-nowrap tab-active" data-i18n="nav_inventory">📦 Товары</button>
+        <button onclick="switchTab('scanner')" id="tab-scanner" class="py-3 whitespace-nowrap" data-i18n="nav_scanner">📷 AI Сканер</button>
+        <button onclick="switchTab('analysis')" id="tab-analysis" class="py-3 whitespace-nowrap" data-i18n="nav_analysis">✨ AI Анализ</button>
+        <button onclick="switchTab('dashboard')" id="tab-dashboard" class="py-3 whitespace-nowrap" data-i18n="nav_dashboard">📊 Дашборд (₸)</button>
+        <button onclick="switchTab('logs')" id="tab-logs" class="py-3 whitespace-nowrap" data-i18n="nav_logs">📋 Журнал</button>
+      </div>
+    </nav>
+  </header>
+
+  <main class="max-w-5xl mx-auto px-4 pt-5">
+
+    <!-- Banner for Demo / Connection Status -->
+    <div id="status-banner" class="mb-4 p-3 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-between text-xs text-sky-900">
+      <div>
+        <span class="font-semibold">Key Innovation • Адильханов Алибек Бағдатұлы</span> —
+        <span id="connection-label">Локальный демо-режим (нажмите ⚙️ для подключения Gemini / Supabase)</span>
+      </div>
+      <button onclick="sendTelegramDigest()" class="px-2.5 py-1.5 bg-sky-600 text-white rounded-lg font-medium hover:bg-sky-700 shrink-0 ml-2" data-i18n="btn_tg">
+        ✈️ Отчёт в Telegram
+      </button>
+    </div>
+
+    <!-- TAB 1: INVENTORY -->
+    <section id="view-inventory" class="space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900" data-i18n="inv_title">Панель контроля товаров</h2>
+          <p class="text-xs text-slate-500" data-i18n="inv_desc">Отслеживание партий и остаточного срока годности</p>
+        </div>
+        <div class="flex gap-2">
+          <button onclick="switchTab('scanner')" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow-sm" data-i18n="btn_scan_new">
+            📷 Сканировать / Добавить
+          </button>
+          <button onclick="runAIAnalysis()" class="px-3.5 py-2 bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold rounded-xl shadow-sm" data-i18n="btn_run_ai">
+            ✨ Запустить AI Анализ
+          </button>
+        </div>
+      </div>
+
+      <!-- Filter Bar -->
+      <div class="flex flex-wrap gap-2">
+        <input type="text" id="search-input" oninput="renderInventory()" placeholder="Поиск товара или штрихкода..." class="px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl w-full sm:w-64 focus:outline-none focus:border-blue-500" />
+        <select id="filter-status" onchange="renderInventory()" class="px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none">
+          <option value="all">Все статусы</option>
+          <option value="expired">Просрочено</option>
+          <option value="soon">Истекает скоро (≤ 3 дн.)</option>
+          <option value="good">В норме</option>
+        </select>
+      </div>
+
+      <!-- Inventory Table -->
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-100 text-slate-700 border-b border-slate-200">
+                <th class="py-3 px-4 font-semibold">Товар</th>
+                <th class="py-3 px-3 font-semibold">Категория</th>
+                <th class="py-3 px-3 font-semibold">Кол-во</th>
+                <th class="py-3 px-3 font-semibold owner-col hidden">Закуп (₸)</th>
+                <th class="py-3 px-3 font-semibold">Срок до</th>
+                <th class="py-3 px-3 font-semibold">Осталось</th>
+                <th class="py-3 px-4 font-semibold">Статус</th>
+              </tr>
+            </thead>
+            <tbody id="inventory-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: AI MULTI-PHOTO CAMERA SCANNER & MANUAL FORM -->
+    <section id="view-scanner" class="hidden space-y-5">
+      <div class="grid md:grid-cols-2 gap-5">
+        <!-- Multi-Photo Camera Vision Card -->
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-base text-slate-900">📷 AI Сканер (Мульти-снимок)</h3>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-violet-100 text-violet-700 font-medium">Strict OCR • Без выдумок</span>
+          </div>
+          <p class="text-xs text-slate-500">
+            Для жестяных банок и бутылок сделайте <b>2–3 снимка одного товара</b> (лицевая этикетка + дно/крышка с датой + штрихкод). ИИ объединит данные и <b>не будет придумывать</b> нечитаемые цифры.
+          </p>
+
+          <!-- Multi-Capture Controls -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="border-2 border-dashed border-blue-400 hover:border-blue-600 bg-blue-50/60 rounded-2xl p-3.5 text-center cursor-pointer transition flex flex-col items-center justify-center">
+              <input type="file" id="camera-capture-input" accept="image/*" capture="environment" onchange="handlePhotosAdded(event)" class="hidden" />
+              <span class="text-2xl mb-1">📸</span>
+              <span class="text-xs font-bold text-blue-700">+ Сделать фото камерой</span>
+              <span class="text-[10px] text-slate-500 mt-0.5">Лицо / дно / штрихкод</span>
+            </label>
+
+            <label class="border-2 border-dashed border-slate-300 hover:border-slate-500 bg-slate-50 rounded-2xl p-3.5 text-center cursor-pointer transition flex flex-col items-center justify-center">
+              <input type="file" id="gallery-multi-input" accept="image/*" multiple onchange="handlePhotosAdded(event)" class="hidden" />
+              <span class="text-2xl mb-1">🖼️</span>
+              <span class="text-xs font-bold text-slate-700">Выбрать из галереи</span>
+              <span class="text-[10px] text-slate-500 mt-0.5">Можно сразу 2–4 фото</span>
+            </label>
+          </div>
+
+          <!-- Captured Photos Gallery -->
+          <div id="multi-preview-container" class="hidden space-y-3 pt-1">
+            <div class="flex items-center justify-between">
+              <span id="photo-count-label" class="text-xs font-semibold text-slate-700">Снимки товара (0):</span>
+              <button type="button" onclick="clearAllPhotos()" class="text-[11px] text-red-600 hover:underline font-medium">Очистить снимки</button>
+            </div>
+            <div id="thumbnails-grid" class="grid grid-cols-3 gap-2"></div>
+
+            <button type="button" id="analyze-photos-btn" onclick="analyzeCapturedPhotos()" class="w-full py-2.5 bg-violet-600 hover:bg-violet-700 text-white font-semibold text-xs rounded-xl shadow-sm transition">
+              ✨ Распознать по всем снимкам
+            </button>
+          </div>
+
+          <!-- Strict OCR Status Box -->
+          <div id="ocr-status" class="hidden p-3 rounded-xl text-xs font-medium leading-relaxed"></div>
+
+          <!-- Demo Sample Buttons -->
+          <div class="pt-2 border-t border-slate-100">
+            <p class="text-[11px] font-semibold text-slate-500 mb-2">Быстрый демо-тест формы (без фото):</p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="simulateScan('milk')" class="px-2.5 py-1.5 text-xs bg-slate-100 hover:bg-slate-200 rounded-lg">🥛 Молоко (3 шт)</button>
+              <button type="button" onclick="simulateScan('cheese')" class="px-2.5 py-1.5 text-xs bg-slate-100 hover:bg-slate-200 rounded-lg">🧀 Творог (6 шт)</button>
+              <button type="button" onclick="simulateScan('yogurt')" class="px-2.5 py-1.5 text-xs bg-slate-100 hover:bg-slate-200 rounded-lg">🍓 Йогурт просрочен</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Confirmation & Manual Input Form -->
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-base text-slate-900">Проверка и сохранение партии</h3>
+            <button type="button" onclick="resetFormFields()" class="text-[11px] text-slate-400 hover:text-slate-600">Сбросить поля</button>
+          </div>
+          
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Название товара *</label>
+            <input type="text" id="f-name" placeholder="Например: Напиток Tassay ЖБ 0.33л" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Категория *</label>
+              <select id="f-cat" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                <option value="Сүт өнімдері">Молочные продукты</option>
+                <option value="Нан-тоқаш">Хлебобулочные</option>
+                <option value="Ет және шұжық">Мясо и колбасы</option>
+                <option value="Сусындар">Напитки</option>
+                <option value="Басқа">Другое</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Штрихкод (если виден)</label>
+              <input type="text" id="f-barcode" placeholder="Останется пустым, если не виден" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Количество (шт) *</label>
+              <div class="flex items-center gap-1">
+                <button type="button" onclick="adjustQty(-1)" class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold">-</button>
+                <input type="number" id="f-qty" value="1" min="1" class="w-full px-2 py-1.5 text-center text-xs border border-slate-300 rounded-lg font-semibold" />
+                <button type="button" onclick="adjustQty(1)" class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold">+</button>
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Закупочная цена (₸)</label>
+              <input type="number" id="f-price" value="450" min="0" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl" />
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Годен до (YYYY-MM-DD) *</label>
+            <input type="date" id="f-exp" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl" />
+            <p id="exp-hint" class="text-[11px] text-slate-400 mt-1">Если дата не видна на фото, поле останется пустым для ручного ввода.</p>
+          </div>
+
+          <div id="form-msg" class="hidden p-2.5 rounded-xl text-xs font-medium"></div>
+
+          <button type="button" onclick="saveProduct()" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-sm transition">
+            ✓ Сохранить в базу и проверить
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: AI ANALYSIS & RECOMMENDATIONS -->
+    <section id="view-analysis" class="hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">✨ AI Анализ рисков и динамические скидки</h2>
+          <p class="text-xs text-slate-500">Классификация партий и рекомендации по FIFO / уценке</p>
+        </div>
+        <button onclick="runAIAnalysis()" class="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold rounded-xl">
+          🔄 Обновить AI анализ
+        </button>
+      </div>
+
+      <div id="ai-cards" class="grid gap-3"></div>
+    </section>
+
+    <!-- TAB 4: OWNER FINANCIAL DASHBOARD -->
+    <section id="view-dashboard" class="hidden space-y-5">
+      <div>
+        <h2 class="text-lg font-bold text-slate-900">📊 Финансовая аналитика магазина (₸)</h2>
+        <p class="text-xs text-slate-500">Оценка замороженного капитала, рисков списания и спасённой выручки</p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+          <p class="text-xs text-slate-500">Прямые потери (просрочено)</p>
+          <p id="stat-lost" class="text-2xl font-bold text-red-600 mt-1">0 ₸</p>
+          <p class="text-[11px] text-slate-400 mt-1">Требует немедленного списания</p>
+        </div>
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+          <p class="text-xs text-slate-500">Под угрозой списания (≤ 3 дн.)</p>
+          <p id="stat-risk" class="text-2xl font-bold text-amber-600 mt-1">0 ₸</p>
+          <p class="text-[11px] text-slate-400 mt-1">Можно спасти через Smart Discount</p>
+        </div>
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+          <p class="text-xs text-slate-500">Спасено за счёт уценки AI</p>
+          <p id="stat-saved" class="text-2xl font-bold text-emerald-600 mt-1">0 ₸</p>
+          <p class="text-[11px] text-slate-400 mt-1">По подтверждённым действиям</p>
+        </div>
+      </div>
+
+      <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+        <h3 class="font-bold text-sm text-slate-900">💡 Управленческий вывод AI для владельца</h3>
+        <p id="owner-summary" class="text-xs text-slate-600 leading-relaxed"></p>
+      </div>
+    </section>
+
+    <!-- TAB 5: ACTION LOGS -->
+    <section id="view-logs" class="hidden space-y-4">
+      <h2 class="text-lg font-bold text-slate-900">📋 Журнал действий сотрудников (Log)</h2>
+      <div id="logs-list" class="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 text-xs"></div>
+    </section>
+
+  </main>
+
+  <!-- SETTINGS MODAL (Gemini + Supabase + Telegram) -->
+  <div id="settings-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl">
+      <div class="flex items-center justify-between border-b pb-2">
+        <h3 class="font-bold text-sm">⚙️ Подключение облачных сервисов</h3>
+        <button onclick="toggleModal('settings-modal')" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+      </div>
+
+      <div class="space-y-3 text-xs">
+        <div>
+          <label class="block font-semibold mb-1">Gemini API Key (Google AI Studio, начинается с AIzaSy...)</label>
+          <input type="password" id="cfg-gemini" placeholder="AIzaSy..." class="w-full px-3 py-2 border rounded-xl" />
+        </div>
+        <div>
+          <label class="block font-semibold mb-1">Supabase Project URL</label>
+          <input type="text" id="cfg-sb-url" placeholder="https://xxxx.supabase.co" class="w-full px-3 py-2 border rounded-xl" />
+        </div>
+        <div>
+          <label class="block font-semibold mb-1">Supabase Anon Public Key</label>
+          <input type="password" id="cfg-sb-key" placeholder="sb_publishable_... или eyJhbG..." class="w-full px-3 py-2 border rounded-xl" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-semibold mb-1">Telegram Bot Token</label>
+            <input type="password" id="cfg-tg-token" placeholder="123456:ABC..." class="w-full px-3 py-2 border rounded-xl" />
+          </div>
+          <div>
+            <label class="block font-semibold mb-1">Telegram Chat ID</label>
+            <input type="text" id="cfg-tg-chat" placeholder="-100... или 123456789" class="w-full px-3 py-2 border rounded-xl" />
+          </div>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="saveSettings()" class="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-xl hover:bg-blue-700">
+          Сохранить настройки
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const todayStr = new Date().toISOString().split('T')[0];
+    function addDays(days) {
+      const d = new Date();
+      d.setDate(d.getDate() + days);
+      return d.toISOString().split('T')[0];
+    }
+
+    let products = JSON.parse(localStorage.getItem('smartstock_products')) || [
+      { id: 1, name: 'Сүт «Айналайын» 3.2%', barcode: '4870001234561', category: 'Сүт өнімдері', qty: 24, buy_price: 480, exp_date: addDays(2), actionTaken: null },
+      { id: 2, name: 'Йогурт «Danone» құлпынай', barcode: '4600605012345', category: 'Сүт өнімдері', qty: 15, buy_price: 350, exp_date: addDays(-1), actionTaken: null },
+      { id: 3, name: 'Сүзбе «ФудМастер» 5%, 200г', barcode: '4870009876543', category: 'Сүт өнімдері', qty: 18, buy_price: 520, exp_date: addDays(2), actionTaken: null },
+      { id: 4, name: 'Шырын «DaDa» алма 1л', barcode: '4870005554443', category: 'Сусындар', qty: 60, buy_price: 650, exp_date: addDays(103), actionTaken: null }
+    ];
+
+    let logs = JSON.parse(localStorage.getItem('smartstock_logs')) || [
+      { time: '09:00', text: 'Система запущена. Загружены партии магазина «Алмалы» (Алматы).' }
+    ];
+
+    let capturedPhotos = [];
+    let currentRole = 'seller';
+    let currentLang = 'ru';
+    let savedAmount = Number(localStorage.getItem('smartstock_saved') || 0);
+    let sbClient = null;
+
+    function initConfig() {
+      const gemini = localStorage.getItem('cfg_gemini') || '';
+      const sbUrl = localStorage.getItem('cfg_sb_url') || '';
+      const sbKey = localStorage.getItem('cfg_sb_key') || '';
+      const tgToken = localStorage.getItem('cfg_tg_token') || '';
+      const tgChat = localStorage.getItem('cfg_tg_chat') || '';
+
+      document.getElementById('cfg-gemini').value = gemini;
+      document.getElementById('cfg-sb-url').value = sbUrl;
+      document.getElementById('cfg-sb-key').value = sbKey;
+      document.getElementById('cfg-tg-token').value = tgToken;
+      document.getElementById('cfg-tg-chat').value = tgChat;
+
+      if (sbUrl && sbKey && window.supabase) {
+        try {
+          sbClient = window.supabase.createClient(sbUrl, sbKey);
+          document.getElementById('connection-label').textContent = 'Подключено к Supabase Cloud' + (gemini ? ' + Gemini Vision AI' : '');
+          syncFromSupabase();
+        } catch (e) {
+          document.getElementById('connection-label').textContent = 'Ошибка URL Supabase — проверьте настройки ⚙️';
+        }
+      } else if (gemini) {
+        document.getElementById('connection-label').textContent = 'Gemini Vision AI активен (локальная БД)';
+      } else {
+        document.getElementById('connection-label').textContent = 'Локальный демо-режим (нажмите ⚙️ для подключения Gemini / Supabase)';
+      }
+    }
+
+    async function syncFromSupabase() {
+      if (!sbClient) return;
+      const { data, error } = await sbClient.from('batches').select('*').order('exp_date', { ascending: true });
+      if (!error && data && data.length > 0) {
+        products = data.map(item => ({
+          id: item.id,
+          name: item.name,
+          barcode: item.barcode || '',
+          category: item.category,
+          qty: item.qty,
+          buy_price: Number(item.buy_price || 0),
+          exp_date: item.exp_date,
+          actionTaken: item.status !== 'active' && item.status !== 'good' ? item.status : null
+        }));
+        persistLocal();
+        renderAll();
+      }
+    }
+
+    function saveSettings() {
+      localStorage.setItem('cfg_gemini', document.getElementById('cfg-gemini').value.trim());
+      localStorage.setItem('cfg_sb_url', document.getElementById('cfg-sb-url').value.trim());
+      localStorage.setItem('cfg_sb-key', document.getElementById('cfg-sb-key').value.trim());
+      localStorage.setItem('cfg_tg_token', document.getElementById('cfg-tg-token').value.trim());
+      localStorage.setItem('cfg_tg_chat', document.getElementById('cfg-tg-chat').value.trim());
+      toggleModal('settings-modal');
+      initConfig();
+      addLog('Обновлены настройки облачных подключений.');
+    }
+
+    function persistLocal() {
+      localStorage.setItem('smartstock_products', JSON.stringify(products));
+      localStorage.setItem('smartstock_logs', JSON.stringify(logs));
+      localStorage.setItem('smartstock_saved', String(savedAmount));
+    }
+
+    function daysLeft(expDateStr) {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const exp = new Date(expDateStr);
+      exp.setHours(0, 0, 0, 0);
+      return Math.round((exp - today) / (1000 * 60 * 60 * 24));
+    }
+
+    function getRiskGroup(days) {
+      if (days < 0) return 'expired';
+      if (days <= 3) return 'soon';
+      return 'good';
+    }
+
+    function switchTab(tab) {
+      ['inventory', 'scanner', 'analysis', 'dashboard', 'logs'].forEach(t => {
+        document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
+        document.getElementById('tab-' + t).classList.toggle('tab-active', t === tab);
+      });
+      if (tab === 'analysis') runAIAnalysis();
+      if (tab === 'dashboard') renderDashboard();
+      if (tab === 'logs') renderLogs();
+    }
+
+    function setRole(role) {
+      currentRole = role;
+      document.getElementById('role-seller').className = role === 'seller' ? 'px-2.5 py-1 rounded-md bg-blue-600 text-white font-medium' : 'px-2.5 py-1 rounded-md text-slate-300';
+      document.getElementById('role-owner').className = role === 'owner' ? 'px-2.5 py-1 rounded-md bg-blue-600 text-white font-medium' : 'px-2.5 py-1 rounded-md text-slate-300';
+      document.querySelectorAll('.owner-col').forEach(el => el.classList.toggle('hidden', role !== 'owner'));
+      renderInventory();
+    }
+
+    const i18n = {
+      ru: {
+        subtitle: 'Контроль сроков годности',
+        role_seller: 'Продавец',
+        role_owner: 'Владелец',
+        nav_inventory: '📦 Товары',
+        nav_scanner: '📷 AI Сканер',
+        nav_analysis: '✨ AI Анализ',
+        nav_dashboard: '📊 Дашборд (₸)',
+        nav_logs: '📋 Журнал',
+        btn_tg: '✈️ Отчёт в Telegram',
+        inv_title: 'Панель контроля товаров',
+        inv_desc: 'Отслеживание партий и остаточного срока годности',
+        btn_scan_new: '📷 Сканировать / Добавить',
+        btn_run_ai: '✨ Запустить AI Анализ'
+      },
+      kz: {
+        subtitle: 'Жарамдылық мерзімін бақылау',
+        role_seller: 'Сатушы',
+        role_owner: 'Иесі',
+        nav_inventory: '📦 Тауарлар',
+        nav_scanner: '📷 AI Сканер',
+        nav_analysis: '✨ AI Талдау',
+        nav_dashboard: '📊 Дашборд (₸)',
+        nav_logs: '📋 Журнал',
+        btn_tg: '✈️ Telegram-ға есеп',
+        inv_title: 'Тауарларды бақылау панелі',
+        inv_desc: 'Партиялар мен қалған жарамдылық мерзімін бақылау',
+        btn_scan_new: '📷 Сканерлеу / Қосу',
+        btn_run_ai: '✨ AI Талдауды қосу'
+      }
+    };
+
+    function setLang(lang) {
+      currentLang = lang;
+      document.getElementById('lang-kz').className = lang === 'kz' ? 'px-2 py-1 rounded-md bg-slate-700 text-white font-medium' : 'px-2 py-1 rounded-md text-slate-300';
+      document.getElementById('lang-ru').className = lang === 'ru' ? 'px-2 py-1 rounded-md bg-slate-700 text-white font-medium' : 'px-2 py-1 rounded-md text-slate-300';
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (i18n[lang][key]) el.textContent = i18n[lang][key];
+      });
+    }
+
+    function renderInventory() {
+      const q = document.getElementById('search-input').value.toLowerCase();
+      const filter = document.getElementById('filter-status').value;
+      const tbody = document.getElementById('inventory-tbody');
+      tbody.innerHTML = '';
+
+      products.forEach(p => {
+        const d = daysLeft(p.exp_date);
+        const grp = getRiskGroup(d);
+        if (q && !p.name.toLowerCase().includes(q) && !(p.barcode || '').includes(q)) return;
+        if (filter !== 'all' && grp !== filter) return;
+
+        let badge = '';
+        if (p.actionTaken) {
+          badge = `<span class="px-2 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold">${p.actionTaken}</span>`;
+        } else if (grp === 'expired') {
+          badge = `<span class="px-2 py-1 rounded-full bg-red-100 text-red-700 font-semibold">Мерзімі өткен</span>`;
+        } else if (grp === 'soon') {
+          badge = `<span class="px-2 py-1 rounded-full bg-amber-100 text-amber-800 font-semibold">Тексеру қажет</span>`;
+        } else {
+          badge = `<span class="px-2 py-1 rounded-full bg-emerald-100 text-emerald-700 font-semibold">Жеткілікті</span>`;
+        }
+
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50';
+        tr.innerHTML = `
+          <td class="py-3 px-4 font-medium text-slate-900">
+            ${p.name}
+            ${p.barcode ? `<div class="text-[10px] text-slate-400">#${p.barcode}</div>` : ''}
+          </td>
+          <td class="py-3 px-3 text-slate-600">${p.category}</td>
+          <td class="py-3 px-3 font-semibold">${p.qty} шт</td>
+          <td class="py-3 px-3 owner-col ${currentRole !== 'owner' ? 'hidden' : ''}">${p.buy_price} ₸</td>
+          <td class="py-3 px-3 text-slate-700">${p.exp_date}</td>
+          <td class="py-3 px-3 font-bold ${d < 0 ? 'text-red-600' : d <= 3 ? 'text-amber-600' : 'text-emerald-600'}">
+            ${d >= 0 ? '+' + d : d} дн.
+          </td>
+          <td class="py-3 px-4">${badge}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    // MULTI-PHOTO CAPTURE & STRICT OCR (NO HALLUCINATION)
+    function resizeImageToBase64(file, maxSide = 1280) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+          const img = new Image();
+          img.onload = function() {
+            let w = img.width;
+            let h = img.height;
+            if (w > maxSide || h > maxSide) {
+              if (w > h) { h = Math.round(h * maxSide / w); w = maxSide; }
+              else { w = Math.round(w * maxSide / h); h = maxSide; }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+            resolve({
+              dataUrl,
+              mimeType: 'image/jpeg',
+              base64: dataUrl.split(',')[1]
+            });
+          };
+          img.onerror = reject;
+          img.src = e.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handlePhotosAdded(event) {
+      const files = Array.from(event.target.files || []);
+      if (files.length === 0) return;
+
+      for (const file of files) {
+        if (capturedPhotos.length >= 4) break;
+        const processed = await resizeImageToBase64(file);
+        capturedPhotos.push(processed);
+      }
+
+      event.target.value = '';
+      renderCapturedThumbnails();
+      await analyzeCapturedPhotos();
+    }
+
+    function removePhoto(index) {
+      capturedPhotos.splice(index, 1);
+      renderCapturedThumbnails();
+    }
+
+    function clearAllPhotos() {
+      capturedPhotos = [];
+      renderCapturedThumbnails();
+      document.getElementById('ocr-status').classList.add('hidden');
+    }
+
+    function renderCapturedThumbnails() {
+      const container = document.getElementById('multi-preview-container');
+      const grid = document.getElementById('thumbnails-grid');
+      const label = document.getElementById('photo-count-label');
+
+      if (capturedPhotos.length === 0) {
+        container.classList.add('hidden');
+        grid.innerHTML = '';
+        return;
+      }
+
+      container.classList.remove('hidden');
+      label.textContent = `Снимки одного товара (${capturedPhotos.length}/4):`;
+
+      const tagNames = ['Снимок 1 (Лицо)', 'Снимок 2 (Дно/Дата)', 'Снимок 3 (Штрихкод)', 'Снимок 4'];
+      grid.innerHTML = capturedPhotos.map((p, idx) => `
+        <div class="relative group rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+          <img src="${p.dataUrl}" class="w-full h-24 object-cover" />
+          <span class="absolute bottom-1 left-1 right-1 bg-slate-900/75 text-white text-[9px] px-1.5 py-0.5 rounded text-center truncate">
+            ${tagNames[idx] || 'Снимок ' + (idx + 1)}
+          </span>
+          <button type="button" onclick="removePhoto(${idx})" class="absolute top-1 right-1 w-5 h-5 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center shadow">
+            ✕
+          </button>
+        </div>
+      `).join('');
+    }
+
+    function showOcrStatus(text, styleClass) {
+      const statusEl = document.getElementById('ocr-status');
+      statusEl.className = 'p-3 rounded-xl text-xs font-medium leading-relaxed ' + styleClass;
+      statusEl.innerHTML = text;
+      statusEl.classList.remove('hidden');
+    }
+
+    async function analyzeCapturedPhotos() {
+      if (capturedPhotos.length === 0) return;
+
+      const apiKey = (localStorage.getItem('cfg_gemini') || '').trim();
+      if (!apiKey) {
+        showOcrStatus(
+          '⚠️ <b>Ключ Gemini API не задан!</b> Нажмите <b>⚙️</b> в правом верхнем углу и вставьте ключ из Google AI Studio (начинается с <code>AIzaSy...</code>). Никакие выдуманные данные в форму не подставлены.',
+          'bg-amber-50 border border-amber-200 text-amber-900'
+        );
+        return;
+      }
+
+      if (!apiKey.startsWith('AIza')) {
+        showOcrStatus(
+          '⚠️ <b>Неверный формат ключа Gemini API!</b> В настройках ⚙️ указан ключ, который не начинается с <code>AIza...</code>. Получите бесплатный ключ в Google AI Studio (aistudio.google.com).',
+          'bg-red-50 border border-red-200 text-red-800'
+        );
+        return;
+      }
+
+      showOcrStatus(
+        `⏳ Анализируем <b>${capturedPhotos.length} сним.</b> этого товара (строгий режим: только реально видимые данные)...`,
+        'bg-violet-50 border border-violet-200 text-violet-900'
+      );
+
+      const strictPrompt = `Ты — строгий OCR-сканер товаров в магазине. Тебе передано ${capturedPhotos.length} фотографий ОДНОГО И ТОГО ЖЕ товара (например: лицевая сторона этикетки, дно/крышка жестяной банки с лазерной маркировкой даты, боковая сторона со штрихкодом).
+
+ОБЪЕДИНИ информацию со всех переданных снимков в один результат.
+
+КРИТИЧЕСКИ ВАЖНЫЕ ПРАВИЛА ПРОТИВ ГАЛЛЮЦИНАЦИЙ (ВЫДУМОК):
+1. НИКОГДА не выдумывай, не угадывай и не генерируй цифры штрихкода! Если цифры штрихкода не видны чётко ни на одном из снимков — верни строго пустую строку "" для поля "barcode".
+2. НИКОГДА не выдумывай дату срока годности! Если на фото (дне/крышке/этикетке) не видна ни дата окончания срока годности, ни дата производства со сроком хранения — верни строго пустую строку "" для поля "exp_date".
+3. Если на фото есть ТОЛЬКО дата производства (например, 15.05.2026) и на этикетке написано "Срок годности 12 месяцев" (или 365 суток) — вычисли точную дату окончания (2027-05-15). Если срок хранения не указан — верни "" для "exp_date".
+4. Если название товара нечитаемо — верни "" для "name".
+5. Текущая дата для контекста: ${todayStr}.
+
+Верни ТОЛЬКО чистый JSON без markdown-обёртки:
+{
+  "name": "точное название бренда, вкуса и объёма/веса с этикетки (или пустая строка)",
+  "category": "одно из: Сүт өнімдері, Нан-тоқаш, Ет және шұжық, Сусындар, Басқа",
+  "qty": 1,
+  "exp_date": "YYYY-MM-DD или пустая строка \"\"",
+  "barcode": "только реально прочитанные цифры штрихкода или пустая строка \"\"",
+  "notes": "кратко на русском: что удалось прочитать на фото, а чего не видно"
+}`;
+
+      const parts = [{ text: strictPrompt }];
+      capturedPhotos.forEach(photo => {
+        parts.push({
+          inline_data: {
+            mime_type: photo.mimeType,
+            data: photo.base64
+          }
+        });
+      });
+
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: { temperature: 0.0 }
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          const errMsg = data.error?.message || `HTTP ${res.status}`;
+          showOcrStatus(`❌ <b>Ошибка Gemini API:</b> ${errMsg}`, 'bg-red-50 border border-red-200 text-red-800');
+          return;
+        }
+
+        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+        const jsonStr = rawText.replace(/```json|```/g, '').trim();
+        const parsed = JSON.parse(jsonStr);
+
+        document.getElementById('f-name').value = (parsed.name || '').trim();
+        if (parsed.category) document.getElementById('f-cat').value = parsed.category;
+        document.getElementById('f-qty').value = parsed.qty && Number(parsed.qty) >= 1 ? Number(parsed.qty) : 1;
+
+        const cleanBarcode = (parsed.barcode || '').replace(/\D/g, '');
+        document.getElementById('f-barcode').value = cleanBarcode;
+
+        const cleanDate = (parsed.exp_date || '').trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+          document.getElementById('f-exp').value = cleanDate;
+        } else {
+          document.getElementById('f-exp').value = '';
+        }
+
+        const missing = [];
+        if (!parsed.name) missing.push('название');
+        if (!cleanDate) missing.push('дата годности');
+        if (!cleanBarcode) missing.push('штрихкод');
+
+        if (missing.length > 0) {
+          showOcrStatus(
+            `✓ <b>Прочитано с ${capturedPhotos.length} сним.:</b> ${parsed.notes || 'часть данных заполнена'}.<br>` +
+            `👉 <b>Не видно на текущих фото:</b> ${missing.join(', ')} (поля оставлены пустыми, чтобы не было ошибок). Нажмите <b>«+ Сделать фото камерой»</b>, чтобы доснять дно/крышку с датой или штрихкод, либо введите вручную.`,
+            'bg-sky-50 border border-sky-200 text-sky-900'
+          );
+        } else {
+          showOcrStatus(
+            `✅ <b>Все данные успешно считаны с ${capturedPhotos.length} сним.!</b> ${parsed.notes || ''} Проверьте поля справа и нажмите «Сохранить».`,
+            'bg-emerald-50 border border-emerald-200 text-emerald-900'
+          );
+        }
+
+        addLog(`AI Сканер (${capturedPhotos.length} фото): название="${parsed.name || '—'}", дата="${cleanDate || 'не видна'}", штрихкод="${cleanBarcode || 'не виден'}".`);
+      } catch (err) {
+        showOcrStatus(
+          `❌ <b>Не удалось обработать ответ ИИ:</b> ${err.message}. Поля не заполнены случайными данными — проверьте интернет или заполните вручную.`,
+          'bg-red-50 border border-red-200 text-red-800'
+        );
+      }
+    }
+
+    function resetFormFields() {
+      document.getElementById('f-name').value = '';
+      document.getElementById('f-barcode').value = '';
+      document.getElementById('f-qty').value = '1';
+      document.getElementById('f-exp').value = '';
+      document.getElementById('form-msg').classList.add('hidden');
+    }
+
+    function simulateScan(type) {
+      const presets = {
+        milk: { name: 'Сүт «Моё» 2.5%, 950мл', cat: 'Сүт өнімдері', qty: 3, price: 460, exp: addDays(2), barcode: '4870001122334' },
+        cheese: { name: 'Сүзбе «ФудМастер» 5%, 200г', cat: 'Сүт өнімдері', qty: 6, price: 520, exp: addDays(1), barcode: '4870009876543' },
+        yogurt: { name: 'Йогурт «Activia» 150г', cat: 'Сүт өнімдері', qty: 8, price: 320, exp: addDays(-2), barcode: '4600605099887' }
+      };
+      const item = presets[type];
+      document.getElementById('f-name').value = item.name;
+      document.getElementById('f-cat').value = item.cat;
+      document.getElementById('f-qty').value = item.qty;
+      document.getElementById('f-price').value = item.price;
+      document.getElementById('f-exp').value = item.exp;
+      document.getElementById('f-barcode').value = item.barcode;
+      showFormMsg('✓ Тестовые данные подставлены в форму. Нажмите «Сохранить».', 'bg-sky-50 text-sky-800');
+    }
+
+    function adjustQty(delta) {
+      const inp = document.getElementById('f-qty');
+      inp.value = Math.max(1, Number(inp.value || 1) + delta);
+    }
+
+    function showFormMsg(text, cls) {
+      const el = document.getElementById('form-msg');
+      el.className = 'p-2.5 rounded-xl text-xs font-medium ' + cls;
+      el.textContent = text;
+      el.classList.remove('hidden');
+    }
+
+    async function saveProduct() {
+      const name = document.getElementById('f-name').value.trim();
+      const category = document.getElementById('f-cat').value;
+      const barcode = document.getElementById('f-barcode').value.trim();
+      const qty = Number(document.getElementById('f-qty').value);
+      const buy_price = Number(document.getElementById('f-price').value || 0);
+      const exp_date = document.getElementById('f-exp').value;
+
+      if (!name || !exp_date || qty < 1) {
+        showFormMsg('⚠️ Укажите название товара, количество и дату окончания срока годности!', 'bg-red-50 text-red-700');
+        return;
+      }
+
+      const newItem = { id: Date.now(), name, barcode, category, qty, buy_price, exp_date, actionTaken: null };
+      products.unshift(newItem);
+      persistLocal();
+
+      if (sbClient) {
+        await sbClient.from('batches').insert([{ name, barcode, category, qty, buy_price, exp_date, status: 'active' }]);
+      }
+
+      addLog(`Добавлена партия: «${name}» (${qty} шт, годен до ${exp_date}).`);
+      showFormMsg('✓ Товар сохранён в базу! Переходим к AI-анализу...', 'bg-emerald-50 text-emerald-700');
+      clearAllPhotos();
+      resetFormFields();
+      renderInventory();
+      setTimeout(() => switchTab('analysis'), 700);
+    }
+
+    function runAIAnalysis() {
+      const container = document.getElementById('ai-cards');
+      container.innerHTML = '';
+
+      products.forEach(p => {
+        const d = daysLeft(p.exp_date);
+        const grp = getRiskGroup(d);
+        const totalValue = p.qty * p.buy_price;
+
+        let titleBadge = '', recText = '', btnLabel = '', btnStyle = '', discount = 0;
+
+        if (grp === 'expired') {
+          titleBadge = '<span class="px-2.5 py-0.5 rounded-full bg-red-100 text-red-700 font-bold text-[11px]">Мерзімі өтіп кеткен</span>';
+          recText = `Срок годности истёк (${Math.abs(d)} дн. назад). Немедленно снять с полки и оформить акт списания (${totalValue.toLocaleString()} ₸).`;
+          btnLabel = 'Снять с продажи и списать';
+          btnStyle = 'bg-red-600 hover:bg-red-700 text-white';
+        } else if (grp === 'soon') {
+          discount = d <= 1 ? 40 : 25;
+          titleBadge = '<span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[11px]">Мерзімі жақындаған</span>';
+          recText = `Осталось ${d} дн. Высокий риск порчи (${totalValue.toLocaleString()} ₸). Выставить на передний край полки (FIFO) со скидкой ${discount}%.`;
+          btnLabel = `Применить скидку ${discount}% (FIFO)`;
+          btnStyle = 'bg-amber-600 hover:bg-amber-700 text-white';
+        } else {
+          titleBadge = '<span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold text-[11px]">Мерзімі жеткілікті</span>';
+          recText = `Запас в норме (+${d} дн.). Продавать в штатном режиме без уценки.`;
+          btnLabel = 'Оставить в штатной продаже';
+          btnStyle = 'bg-slate-200 hover:bg-slate-300 text-slate-800';
+        }
+
+        const card = document.createElement('div');
+        card.className = 'bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4';
+        card.innerHTML = `
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-bold text-sm text-slate-900">${p.name}</span>
+              ${titleBadge}
+              <span class="text-xs text-slate-500">• ${p.qty} шт (${totalValue.toLocaleString()} ₸)</span>
+            </div>
+            <p class="text-xs text-slate-600">${recText}</p>
+          </div>
+          <div class="shrink-0">
+            ${p.actionTaken
+              ? `<span class="inline-block px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold">✓ ${p.actionTaken}</span>`
+              : `<button onclick="applyAction(${p.id}, '${grp}', ${discount})" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition ${btnStyle}">${btnLabel}</button>`
+            }
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function applyAction(id, grp, discount) {
+      const item = products.find(x => x.id === id);
+      if (!item) return;
+
+      if (grp === 'expired') {
+        item.actionTaken = 'Списано с полки';
+        addLog(`Товар «${item.name}» (${item.qty} шт) снят с продажи и списан.`);
+      } else if (grp === 'soon') {
+        item.actionTaken = `Скидка ${discount}% активна`;
+        const recovered = Math.round(item.qty * item.buy_price * (1 - discount / 100));
+        savedAmount += recovered;
+        addLog(`Для «${item.name}» применена уценка ${discount}% (прогноз возврата: ${recovered.toLocaleString()} ₸).`);
+      } else {
+        item.actionTaken = 'Штатная продажа';
+        addLog(`Подтверждена штатная продажа для «${item.name}».`);
+      }
+
+      persistLocal();
+      runAIAnalysis();
+      renderInventory();
+    }
+
+    function renderDashboard() {
+      let lost = 0, risk = 0;
+      products.forEach(p => {
+        const d = daysLeft(p.exp_date);
+        const val = p.qty * p.buy_price;
+        if (d < 0) lost += val;
+        else if (d <= 3 && !p.actionTaken) risk += val;
+      });
+
+      document.getElementById('stat-lost').textContent = lost.toLocaleString() + ' ₸';
+      document.getElementById('stat-risk').textContent = risk.toLocaleString() + ' ₸';
+      document.getElementById('stat-saved').textContent = savedAmount.toLocaleString() + ' ₸';
+
+      document.getElementById('owner-summary').textContent =
+        `На текущий момент в магазине зафиксированы потери от просрочки на сумму ${lost.toLocaleString()} ₸. Под риском списания в ближайшие 3 дня находятся товары на сумму ${risk.toLocaleString()} ₸. Применение AI-скидок (25–40%) позволяет вернуть до 70% себестоимости скоропортящихся партий.`;
+    }
+
+    function addLog(text) {
+      const now = new Date();
+      const time = now.toTimeString().slice(0, 5);
+      logs.unshift({ time, text });
+      persistLocal();
+    }
+
+    function renderLogs() {
+      const list = document.getElementById('logs-list');
+      list.innerHTML = logs.map(l => `
+        <div class="p-3.5 flex items-center gap-3">
+          <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[11px]">${l.time}</span>
+          <span class="text-slate-800">${l.text}</span>
+        </div>
+      `).join('');
+    }
+
+    async function sendTelegramDigest() {
+      const token = localStorage.getItem('cfg_tg_token');
+      const chatId = localStorage.getItem('cfg_tg_chat');
+      const urgent = products.filter(p => daysLeft(p.exp_date) <= 3);
+      const msg = `📦 SmartStock AI — Утренний отчёт:\nТребуют проверки/уценки: ${urgent.length} партий.\n` +
+        urgent.map(u => `• ${u.name} (${u.qty} шт) — осталось ${daysLeft(u.exp_date)} дн.`).join('\n');
+
+      if (token && chatId) {
+        try {
+          await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: chatId, text: msg })
+          });
+          addLog('Отправлен утренний дайджест в Telegram-группу магазина.');
+          alert('✓ Отчёт успешно отправлен в Telegram!');
+          return;
+        } catch (e) {}
+      }
+      addLog('Сформирован Telegram-дайджест (для прямой отправки укажите Bot Token и Chat ID в ⚙️).');
+      alert('Демо-отчёт сформирован:\n\n' + msg);
+    }
+
+    function toggleModal(id) {
+      document.getElementById(id).classList.toggle('hidden');
+    }
+
+    function renderAll() {
+      renderInventory();
+      renderDashboard();
+      renderLogs();
+    }
+
+    document.getElementById('f-exp').value = '';
+    initConfig();
+    renderAll();
+  </script>
+</body>
+</html>
